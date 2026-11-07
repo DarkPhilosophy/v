@@ -9,7 +9,7 @@ import "./styles.css";
 import { Button } from "@components/Button";
 import { Card } from "@components/Card";
 import ErrorBoundary from "@components/ErrorBoundary";
-import { HeadingSecondary, HeadingTertiary } from "@components/Heading";
+import { Heading } from "@components/Heading";
 import { Paragraph } from "@components/Paragraph";
 import { Span } from "@components/Span";
 import type {
@@ -214,7 +214,7 @@ function UserPluginManagerView() {
         <div className={cl("root")} aria-busy={busy ? "true" : undefined}>
             <div className={cl("section")}>
                 <div className={cl("heading")}>
-                    <HeadingSecondary>User Plugin Manager</HeadingSecondary>
+                    <Heading tag="h3">User Plugin Manager</Heading>
                     <Badge tone={snapshot.active ? "success" : "muted"}>{snapshot.active ? "Enabled" : "Disabled"}</Badge>
                     {snapshot.locked ? <Badge tone="danger">Locked</Badge> : null}
                 </div>
@@ -228,7 +228,7 @@ function UserPluginManagerView() {
 
             {!snapshot.active ? (
                 <Card variant="danger" className={cl("callout")}>
-                    <HeadingTertiary>Enable at your own risk</HeadingTertiary>
+                    <Heading tag="h4">Enable at your own risk</Heading>
                     <Paragraph>
                         User plugins are third-party code that runs with the same access as Vencord and your Discord client.
                         Only add sources you fully trust — malicious code could read your messages, token, or files.
@@ -248,7 +248,7 @@ function UserPluginManagerView() {
                     {snapshot.locked ? (
                         <Card variant="danger" className={cl("callout")}>
                             <div className={cl("heading")}>
-                                <HeadingTertiary>Recovery required</HeadingTertiary>
+                                <Heading tag="h4">Recovery required</Heading>
                                 <Badge tone="danger">locked</Badge>
                             </div>
                             <Paragraph>{RECOVERY_MESSAGE[recovery.action] ?? RECOVERY_MESSAGE.rollback}</Paragraph>
@@ -263,7 +263,7 @@ function UserPluginManagerView() {
 
                     {conflicts.length ? (
                         <Card variant="danger" className={cl("callout")}>
-                            <HeadingTertiary>Destination conflicts</HeadingTertiary>
+                            <Heading tag="h4">Destination conflicts</Heading>
                             <Paragraph>
                                 More than one managed source installs to the same location. Remove or update a source to resolve this before applying.
                             </Paragraph>
@@ -297,7 +297,7 @@ function UserPluginManagerView() {
                         <Card variant="warning" className={cl("progress")} role="status" aria-live="polite">
                             <span className={cl("progress-spinner")} aria-hidden="true" />
                             <div>
-                                <HeadingTertiary>{progress.label}</HeadingTertiary>
+                                <Heading tag="h4">{progress.label}</Heading>
                                 <Paragraph className={cl("meta")}>
                                     Preparing, building, and installing. This can take a few minutes. {progress.elapsedSeconds}s elapsed.
                                 </Paragraph>
@@ -308,7 +308,7 @@ function UserPluginManagerView() {
                     {pending.length ? (
                         <Card variant="warning" className={cl("callout")}>
                             <div className={cl("heading")}>
-                                <HeadingTertiary>Pending changes</HeadingTertiary>
+                                <Heading tag="h4">Pending changes</Heading>
                                 <Badge tone="warning">{pending.length}</Badge>
                             </div>
                             <Paragraph>
@@ -339,7 +339,7 @@ function UserPluginManagerView() {
 
                     <div className={cl("section")}>
                         <div className={cl("heading")}>
-                            <HeadingTertiary>Managed sources</HeadingTertiary>
+                            <Heading tag="h4">Managed sources</Heading>
                             <Badge tone="muted">{sources.length}</Badge>
                         </div>
                         {sources.length ? (
@@ -378,7 +378,7 @@ function UserPluginManagerView() {
 
                     <div className={cl("section")}>
                         <div className={cl("heading")}>
-                            <HeadingTertiary>Installed on disk</HeadingTertiary>
+                            <Heading tag="h4">Installed on disk</Heading>
                             <Badge tone="muted">{inventory.length}</Badge>
                         </div>
                         {inventory.length ? (

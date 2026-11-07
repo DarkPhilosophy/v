@@ -1,16 +1,19 @@
 import { Button } from "@components/Button";
-import { Switch } from "@components/Switch";
 import ErrorBoundary from "@components/ErrorBoundary";
+import { Heading } from "@components/Heading";
+import { Paragraph } from "@components/Paragraph";
+import { Switch } from "@components/Switch";
 import { Margins } from "@utils/margins";
 import type { RenderModalProps } from "@vencord/discord-types";
+import { Modal, NavigationRouter, openModal, Select, TextInput, useEffect, useMemo, useRef, useState } from "@webpack/common";
 import type { ReactNode } from "react";
-import { Forms, Modal, NavigationRouter, openModal, Select, TextInput, useEffect, useMemo, useRef, useState } from "@webpack/common";
+
 import { fetchMessageDetail } from "./api";
-import { durationFromParts, durationToParts, formatElapsedDuration, type DurationUnit } from "./duration";
 import { DEFAULT_PRUNING_TEMPLATE, type PruningTemplate } from "./defaults";
+import { durationFromParts, durationToParts, type DurationUnit,formatElapsedDuration } from "./duration";
 import type { CollectionProgress, PreviewResult, PrunableMessage } from "./engine";
 import { formatUnknownError } from "./guards";
-import { saveChannelPolicySettings, setChannelPolicy, setMessageKept, validatePolicy, type ChannelPolicy, type KeptMessageRecord } from "./model";
+import { type ChannelPolicy, type KeptMessageRecord,saveChannelPolicySettings, setChannelPolicy, setMessageKept, validatePolicy } from "./model";
 import { confirmChannelPolicy, deleteMessageNow, dropChannels, enableChannelPolicy, getChannelProgress, getUnreachableChannelIds, pauseChannelPruning, previewChannel, resumeChannelPruning } from "./runtime";
 import { readSyncedState, settings, writeSyncedState } from "./settings";
 
@@ -40,8 +43,8 @@ function MessageRow(props: {
     return (
         <div className="vc-privacy-pruner-message-row">
             <div className="vc-privacy-pruner-message-copy">
-                <Forms.FormText>{new Date(props.message.timestamp).toLocaleString()}</Forms.FormText>
-                <Forms.FormText>{props.message.content || "(message has no text content)"}</Forms.FormText>
+                <Paragraph>{new Date(props.message.timestamp).toLocaleString()}</Paragraph>
+                <Paragraph>{props.message.content || "(message has no text content)"}</Paragraph>
             </div>
             <div className="vc-privacy-pruner-row-actions">
                 {props.onKeep && <Button onClick={props.onKeep}>Keep</Button>}
@@ -70,12 +73,12 @@ function PreviewSummary(props: {
     );
     return (
         <div className="vc-privacy-pruner-preview">
-            <Forms.FormTitle tag="h3">Deletion preview</Forms.FormTitle>
-            <Forms.FormText>Eligible messages: {props.preview.messages.length}</Forms.FormText>
-            <Forms.FormText>Protected by Keep: {props.preview.keptCount}</Forms.FormText>
-            <Forms.FormText>
+            <Heading tag="h3">Deletion preview</Heading>
+            <Paragraph>Eligible messages: {props.preview.messages.length}</Paragraph>
+            <Paragraph>Protected by Keep: {props.preview.keptCount}</Paragraph>
+            <Paragraph>
                 Affected range: {oldest ? new Date(oldest).toLocaleString() : "None"} — {newest ? new Date(newest).toLocaleString() : "None"}
-            </Forms.FormText>
+            </Paragraph>
             {visible.map(message => (
                 <MessageRow
                     key={message.id}
@@ -87,13 +90,13 @@ function PreviewSummary(props: {
             {pageCount > 1 && (
                 <div className="vc-privacy-pruner-actions">
                     <Button disabled={page === 0} onClick={() => setPage(value => value - 1)}>Previous</Button>
-                    <Forms.FormText>Page {page + 1} of {pageCount}</Forms.FormText>
+                    <Paragraph>Page {page + 1} of {pageCount}</Paragraph>
                     <Button disabled={page + 1 >= pageCount} onClick={() => setPage(value => value + 1)}>Next</Button>
                 </div>
             )}
-            <Forms.FormText className="vc-privacy-pruner-danger">
+            <Paragraph className="vc-privacy-pruner-danger">
                 Confirming permanently deletes every eligible message still listed above. This cannot be undone.
-            </Forms.FormText>
+            </Paragraph>
         </div>
     );
 }
@@ -116,8 +119,8 @@ function DurationField(props: {
 }) {
     return (
         <div className={Margins.bottom16}>
-            <Forms.FormTitle tag="h3">{props.title}</Forms.FormTitle>
-            <Forms.FormText className={Margins.bottom8}>{props.description}</Forms.FormText>
+            <Heading tag="h3">{props.title}</Heading>
+            <Paragraph className={Margins.bottom8}>{props.description}</Paragraph>
             <div className="vc-privacy-pruner-duration">
                 <TextInput
                     type="number"
@@ -180,10 +183,10 @@ export function GlobalDefaultsSettings(): ReactNode {
 
     return (
         <div className="vc-privacy-pruner-defaults">
-            <Forms.FormTitle tag="h2">Defaults for new conversations</Forms.FormTitle>
-            <Forms.FormText className={Margins.bottom16}>
+            <Heading tag="h2">Defaults for new conversations</Heading>
+            <Paragraph className={Margins.bottom16}>
                 These values are copied once only when an enabled destination is newly joined or created. Existing policies are never changed.
-            </Forms.FormText>
+            </Paragraph>
             <DurationField title="Default retention" description="Copied to new destinations." value={retention} onChange={value => {
                 setRetention(value);
                 save({ retention: value, lookback, interval });
@@ -196,17 +199,17 @@ export function GlobalDefaultsSettings(): ReactNode {
                 setInterval(value);
                 save({ retention, lookback, interval: value });
             }} />
-            <Forms.FormTitle tag="h3">Automatically apply these defaults to new</Forms.FormTitle>
+            <Heading tag="h3">Automatically apply these defaults to new</Heading>
             <label className="vc-privacy-pruner-switch-row">
-                <Forms.FormText>Guilds and their message-capable channels</Forms.FormText>
+                <Paragraph>Guilds and their message-capable channels</Paragraph>
                 <Switch checked={settings.store.autoApplyGuilds} onChange={value => settings.store.autoApplyGuilds = value} />
             </label>
             <label className="vc-privacy-pruner-switch-row">
-                <Forms.FormText>Direct Messages</Forms.FormText>
+                <Paragraph>Direct Messages</Paragraph>
                 <Switch checked={settings.store.autoApplyDms} onChange={value => settings.store.autoApplyDms = value} />
             </label>
             <label className="vc-privacy-pruner-switch-row">
-                <Forms.FormText>Group Direct Messages</Forms.FormText>
+                <Paragraph>Group Direct Messages</Paragraph>
                 <Switch checked={settings.store.autoApplyGroupDms} onChange={value => settings.store.autoApplyGroupDms = value} />
             </label>
         </div>
@@ -352,18 +355,18 @@ function ChannelPruningModal({ rootProps, input }: { rootProps: RenderModalProps
 
     return (
         <Modal {...rootProps} title={`Privacy Pruning — ${input.channelName}`}>
-            <Forms.FormText className={Margins.bottom16}>
+            <Paragraph className={Margins.bottom16}>
                 Guild gate: {guildEnabled ? "enabled" : "disabled"}. Channel pruning runs only when both switches are enabled.
-            </Forms.FormText>
+            </Paragraph>
             {existing?.policy.enabled && (
-                <Forms.FormText className="vc-privacy-pruner-warning" role="status">
+                <Paragraph className="vc-privacy-pruner-warning" role="status">
                     Automatic pruning is paused while these channel settings are open. This channel&apos;s timer is stopped now and will be scheduled once when you close this window.
-                </Forms.FormText>
+                </Paragraph>
             )}
             {!guildEnabled && input.guildId && (
-                <Forms.FormText className="vc-privacy-pruner-warning">
+                <Paragraph className="vc-privacy-pruner-warning">
                     You can configure this channel now, but pruning remains paused until Privacy Pruning is enabled for the guild.
-                </Forms.FormText>
+                </Paragraph>
             )}
             <DurationField title="Retention" description="Unmarked messages older than this are eligible for deletion." value={retention} onChange={setRetention} />
             <DurationField title="Maximum search history" description="Must be strictly longer than retention." value={lookback} onChange={setLookback} />
@@ -371,34 +374,34 @@ function ChannelPruningModal({ rootProps, input }: { rootProps: RenderModalProps
             {input.guildId && (
                 <label className="vc-privacy-pruner-switch-row">
                     <div>
-                        <Forms.FormTitle tag="h3">Include fires/threads</Forms.FormTitle>
-                        <Forms.FormText>
+                        <Heading tag="h3">Include fires/threads</Heading>
+                        <Paragraph>
                             Treat messages in this channel&apos;s threads as part of the channel. Archived threads are handled automatically.
-                        </Forms.FormText>
+                        </Paragraph>
                     </div>
                     <Switch checked={includeThreads} onChange={setIncludeThreads} />
                 </label>
             )}
-            {validation.map(message => <Forms.FormText key={message} className="vc-privacy-pruner-danger">{message}</Forms.FormText>)}
-            {progress?.lastScanAt && <Forms.FormText>Last scan: {new Date(progress.lastScanAt).toLocaleString()}</Forms.FormText>}
+            {validation.map(message => <Paragraph key={message} className="vc-privacy-pruner-danger">{message}</Paragraph>)}
+            {progress?.lastScanAt && <Paragraph>Last scan: {new Date(progress.lastScanAt).toLocaleString()}</Paragraph>}
             {busy && scanProgress && (
                 <div className="vc-privacy-pruner-scan-status" role="status" aria-live="polite">
                     <span className="vc-privacy-pruner-spinner" aria-hidden="true" />
                     <div>
-                        <Forms.FormTitle tag="h3">Scanning channel history…</Forms.FormTitle>
-                        <Forms.FormText>
+                        <Heading tag="h3">Scanning channel history…</Heading>
+                        <Paragraph>
                             Reached {scanProgress.oldestInspectedTimestamp == null
                                 ? "the newest messages"
                                 : `${formatElapsedDuration(Date.now() - scanProgress.oldestInspectedTimestamp)} ago`}
                             {" · "}{scanProgress.messagesInspected} inspected
                             {" · "}{scanProgress.ownedMessagesFound} yours
                             {" · "}{scanProgress.eligibleMessagesFound} eligible
-                        </Forms.FormText>
+                        </Paragraph>
                     </div>
                 </div>
             )}
-            {error && <Forms.FormText className="vc-privacy-pruner-danger">{error}</Forms.FormText>}
-            {result && <Forms.FormText className="vc-privacy-pruner-success">{result}</Forms.FormText>}
+            {error && <Paragraph className="vc-privacy-pruner-danger">{error}</Paragraph>}
+            {result && <Paragraph className="vc-privacy-pruner-success">{result}</Paragraph>}
             {preview && <PreviewSummary preview={preview} guildId={input.guildId} onKeep={keepPreviewMessage} />}
             <div className="vc-privacy-pruner-actions">
                 <Button disabled={busy || validation.length > 0} onClick={createPreview}>
@@ -429,12 +432,12 @@ export function openDeleteConfirmation(
 ) {
     openModal(rootProps => (
         <Modal {...rootProps} title="Permanently delete message?">
-            <Forms.FormText>
+            <Paragraph>
                 This deletes the Discord message immediately. It cannot be restored.
-            </Forms.FormText>
+            </Paragraph>
             {message && (
                 <div className="vc-privacy-pruner-delete-preview">
-                    <Forms.FormText>{new Date(message.timestamp).toLocaleString()}</Forms.FormText>
+                    <Paragraph>{new Date(message.timestamp).toLocaleString()}</Paragraph>
                     <div className="vc-privacy-pruner-message-content">
                         {message.content || "(message has no text content)"}
                     </div>
@@ -496,16 +499,16 @@ function KeptMessageRow({ messageId, record }: { messageId: string; record: Kept
                         <div className="vc-privacy-pruner-message-content">
                             {message.content || "(message has no text content)"}
                         </div>
-                        <Forms.FormText className="vc-privacy-pruner-kept-meta">
+                        <Paragraph className="vc-privacy-pruner-kept-meta">
                             {new Date(message.timestamp).toLocaleString()}
-                        </Forms.FormText>
+                        </Paragraph>
                     </>
                 ) : error ? (
-                    <Forms.FormText className="vc-privacy-pruner-danger">
+                    <Paragraph className="vc-privacy-pruner-danger">
                         Message unavailable: {error}
-                    </Forms.FormText>
+                    </Paragraph>
                 ) : (
-                    <Forms.FormText>Loading message…</Forms.FormText>
+                    <Paragraph>Loading message…</Paragraph>
                 )}
             </div>
             <div className="vc-privacy-pruner-row-actions">
@@ -537,8 +540,8 @@ function UnreachableChannelRow({ channelId, onRemoved }: { channelId: string; on
     return (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 8 }}>
             <div>
-                <Forms.FormText>Channel {channelId}{record?.guildId ? ` in server ${record.guildId}` : ""}</Forms.FormText>
-                <Forms.FormText>Discord refuses access (deleted, or you lost access). Its policy is kept until you remove it.</Forms.FormText>
+                <Paragraph>Channel {channelId}{record?.guildId ? ` in server ${record.guildId}` : ""}</Paragraph>
+                <Paragraph>Discord refuses access (deleted, or you lost access). Its policy is kept until you remove it.</Paragraph>
             </div>
             <Button
                 size="small"
@@ -564,7 +567,7 @@ function PrivacyManagerModal({ rootProps }: { rootProps: RenderModalProps; }) {
         <Modal {...rootProps} title="Privacy Pruner — Kept Messages">
             {unreachable.length > 0 && (
                 <div style={{ marginBottom: 16 }}>
-                    <Forms.FormTitle>Channels Discord can't reach</Forms.FormTitle>
+                    <Heading>Channels Discord can't reach</Heading>
                     {unreachable.map(channelId => (
                         <UnreachableChannelRow
                             key={channelId}
@@ -575,7 +578,7 @@ function PrivacyManagerModal({ rootProps }: { rootProps: RenderModalProps; }) {
                 </div>
             )}
             {kept.length === 0 ? (
-                <Forms.FormText>No messages are protected with Keep.</Forms.FormText>
+                <Paragraph>No messages are protected with Keep.</Paragraph>
             ) : kept.map(([messageId, record]) => (
                 <KeptMessageRow key={messageId} messageId={messageId} record={record} />
             ))}

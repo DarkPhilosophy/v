@@ -5,11 +5,14 @@
  */
 
 import { definePluginSettings } from "@api/Settings";
+import { Button } from "@components/Button";
+import { Paragraph } from "@components/Paragraph";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { findByProps } from "@webpack";
 import type { ToastVariant } from "@vencord/discord-types";
-import { Button, FluxDispatcher, Forms, RestAPI, showToast } from "@webpack/common";
+import { findByProps } from "@webpack";
+import { FluxDispatcher, RestAPI, showToast } from "@webpack/common";
+
 import { createDeferredHandler, type DeferredHandler } from "./deferredHandler";
 import { createHeartbeatWait, getCompletionBatch, getEnrollmentBatch, getNextAutomationDelayMs, getRateLimitDelayMs, readTaskProgress, resolveEnrolledStatus, runConcurrentQuestBatch } from "./resilience";
 import { isAutomatableQuest } from "./taskSupport";
@@ -126,11 +129,11 @@ const settings = definePluginSettings({
         description: "Complete enrolled quests now",
         component: () => (
             <>
-                <Forms.FormText style={{ marginBottom: 8 }}>
+                <Paragraph style={{ marginBottom: 8 }}>
                     Completes every quest you are enrolled in, honoring the toggles above. Video quests
                     finish instantly; play/stream quests run in real time — no game install required.
-                </Forms.FormText>
-                <Button color={Button.Colors.BRAND} onClick={() => completeAll()}>
+                </Paragraph>
+                <Button variant="primary" onClick={() => completeAll()}>
                     Complete quests now
                 </Button>
             </>

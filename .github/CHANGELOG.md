@@ -9,6 +9,9 @@ Vencord Forge releases. `scripts/gen-docs.py` copies the section of the current 
 - PooWangUploader: remember the last confirmed destination across restarts without skipping the chooser; cancellation preserves both the draft and the saved destination. Unavailable destinations and oversized-file rerouting still take precedence.
 - PooWangUploader: separate Cancel on the left from a single “Upload via” label and the Discord/poo.wang buttons on the right; clarify the independent option to always use a destination.
 - PooWangUploader: catch oversized attachments at Discord's shared picker/paste/drop validation, before the automatic Nitro notice. Ask each time keeps the chooser; Always Discord only reroutes when enabled. Show the Nitro destination label and a reduced-motion-aware poo.wang recommendation, using Discord's actual rejection instead of a hardcoded size.
+- Fix Discord not loading after its switch to rspack: move the upstream Vencord pin to 383409e (includes upstream's rspack webpack fix) and rebase the overlay patches (User Plugin Manager settings entry, Sentry IPC preload, HideMedia auto-hide on the new placeholder slot). CloudSync on Linux matches the new mangled platform helpers.
+- Port the translate overlay and custom plugins to Vencord's new components (`Heading`, `Paragraph`, `@components/Button`) after `Forms`, `Button` and `HeadingSecondary/Tertiary` were removed upstream.
+- Forge, installer and in-app updater: run pnpm 12 through its Node entry (the package now ships a native binary) and type-check with `tsc --noEmit`, since upstream renamed `testTsc` to `test:ts`.
 
 ## 0.1.3 (2026-10-23) - FLATHUB BUILD
 

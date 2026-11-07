@@ -164,6 +164,12 @@ fn pnpm_entry(version: &str, log: &mut dyn FnMut(String)) -> Result<PathBuf> {
         fs::rename(&staging, &dir)?;
         let _ = fs::remove_file(&archive);
     }
+    // pnpm 12 ships a native binary: `bin` is an sh placeholder that its install script would
+    // replace. Corepack's Node entry (`bin/pnpm.mjs`) fetches and verifies that binary instead.
+    let node_entry = dir.join("bin/pnpm.mjs");
+    if node_entry.is_file() {
+        return Ok(node_entry);
+    }
     let package: Value = serde_json::from_slice(&fs::read(&manifest)?)?;
     let bin = match &package["bin"] {
         Value::String(s) => s.clone(),

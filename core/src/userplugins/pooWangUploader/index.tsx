@@ -11,13 +11,16 @@ import * as DataStore from "@api/DataStore";
 import type { MessageObject, SendMessageOptions, SendMessageProps } from "@api/MessageEvents";
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
+import { Heading } from "@components/Heading";
+import { Paragraph } from "@components/Paragraph";
 import { Switch } from "@components/Switch";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType, PluginNative } from "@utils/types";
 import type { Channel, CloudUpload, RenderModalProps } from "@vencord/discord-types";
 import { DraftType } from "@vencord/discord-types/enums";
 import { findByProps, findByPropsLazy } from "@webpack";
-import { ChannelStore, closeModal, ComponentDispatch, ContextMenuApi, FluxDispatcher, Forms, Menu, MessageActions, Modal, openModal, PermissionsBits, PermissionStore, SelectedChannelStore, showToast, TextInput, useEffect, useRef, UserStore, useState } from "@webpack/common";
+import { ChannelStore, closeModal, ComponentDispatch, ContextMenuApi, FluxDispatcher, Menu, MessageActions, Modal, openModal, PermissionsBits, PermissionStore, SelectedChannelStore, showToast, TextInput, useEffect, useRef, UserStore, useState } from "@webpack/common";
+
 import type * as NativeModule from "./native";
 import { composeUploadMessages, formatBlockedUploadLinks, formatUploadLinks, isAttachmentPlusClassName, type PinnedUploadRoute, type PooWangUploadFile, type PooWangUploadResult, type PromptRouteChoice, randomizeUploadName, resolvePromptChoice, secureRandomIndex, selectUploadRoute, shouldInterceptBlockedUpload } from "./shared";
 
@@ -89,10 +92,10 @@ function AccessTokenSetting() {
 
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <Forms.FormText>
+            <Paragraph>
                 Registered accounts only: create a machine access token on poo.wang. It is encrypted with Electron safeStorage and is never written to Vencord settings or Settings Sync.
-            </Forms.FormText>
-            <Forms.FormText>Token status: {configured === null ? "checking…" : configured ? "configured" : "not configured"}</Forms.FormText>
+            </Paragraph>
+            <Paragraph>Token status: {configured === null ? "checking…" : configured ? "configured" : "not configured"}</Paragraph>
             <TextInput
                 type="password"
                 placeholder="Paste a poo.wang machine token"
@@ -129,8 +132,8 @@ function openQuickSettings() {
             return (
                 <Modal {...rootProps} title="poo.wang quick settings">
                     <div>
-                        <Forms.FormTitle>Where uploads go</Forms.FormTitle>
-                        <Forms.FormText>Pick one to stop being asked every time.</Forms.FormText>
+                        <Heading>Where uploads go</Heading>
+                        <Paragraph>Pick one to stop being asked every time.</Paragraph>
                         {([["prompt", "Ask each time"], ["discord", "Always Discord"], ["poo-wang", "Always poo.wang"]] as const).map(([value, label]) => (
                             <Button
                                 key={value}
@@ -144,8 +147,8 @@ function openQuickSettings() {
                     </div>
                     <label style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginTop: 16 }}>
                         <div>
-                            <Forms.FormTitle>Reroute oversized files</Forms.FormTitle>
-                            <Forms.FormText>Override Always Discord when a file reaches your threshold or Discord rejects its size. Ask each time still asks.</Forms.FormText>
+                            <Heading>Reroute oversized files</Heading>
+                            <Paragraph>Override Always Discord when a file reaches your threshold or Discord rejects its size. Ask each time still asks.</Paragraph>
                         </div>
                         <Switch checked={largeFiles} onChange={value => {
                             settings.store.autoRerouteLargeFiles = value;
@@ -262,14 +265,14 @@ function UploadRouteModal(props: {
 
     return (
         <Modal {...props.rootProps} onClose={() => { props.resolve(undefined); props.rootProps.onClose(); }} title="Choose upload destination">
-            <Forms.FormText>
+            <Paragraph>
                 {props.files.length} file(s), {totalMb.toFixed(1)} MB total.
                 {props.options.discordUnavailable && " Discord does not allow attachments in this channel, so these can only go to poo.wang."}
                 {props.options.discordSizeExceeded && " These files exceed Discord's current upload limit. poo.wang is recommended; choosing Discord will show its size-limit notice."}
-            </Forms.FormText>
+            </Paragraph>
             {!props.tokenConfigured && (
                 <div style={{ marginTop: 12 }}>
-                    <Forms.FormText>Configure a registered-account machine token to enable poo.wang.</Forms.FormText>
+                    <Paragraph>Configure a registered-account machine token to enable poo.wang.</Paragraph>
                     <Button onClick={() => { props.resolve(undefined); props.rootProps.onClose(); openTokenConfiguration(); }}>Configure token</Button>
                 </div>
             )}
@@ -321,10 +324,10 @@ function UploadProgressModal(props: {
 
     return (
         <Modal {...props.rootProps} title="Uploading to poo.wang">
-            <Forms.FormTitle>{progress.fileName}</Forms.FormTitle>
-            <Forms.FormText>
+            <Heading>{progress.fileName}</Heading>
+            <Paragraph>
                 File {progress.fileIndex + 1} of {progress.fileCount} — {progress.percent}%
-            </Forms.FormText>
+            </Paragraph>
             <div style={{ height: 8, marginTop: 12, overflow: "hidden", borderRadius: 4, background: "var(--background-modifier-accent)" }}>
                 <div style={{ height: "100%", width: `${progress.percent}%`, background: "var(--brand-500)", transition: "width 150ms linear" }} />
             </div>

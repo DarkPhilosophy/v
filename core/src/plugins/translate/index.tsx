@@ -34,7 +34,7 @@ import { getMessageContent, getTargetLanguageName, pendingSent, QUEUE_TTL_MS, se
 const logger = new Logger("Translate");
 
 const messageCtxPatch: NavContextMenuPatchCallback = (children, { message }: { message: Message; }) => {
-    const content = getMessageContent(message);
+    const content = document.getSelection()?.toString() || getMessageContent(message);
     if (!content) return;
 
     const group = findGroupChildrenByChildId("copy-text", children);

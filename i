@@ -121,7 +121,7 @@ prepare_build() {
     # Type errors are the early warning for upstream API drift (e.g. the Toasts rewrite):
     # esbuild strips types, so `pnpm build` alone happily ships code that throws at runtime.
     say "Type-checking against upstream"
-    if ! (cd "$BUILD" && pnpm testTsc); then
+    if ! (cd "$BUILD" && pnpm exec tsc --noEmit); then
         say "type check failed on this upstream (API drift)"
         return 1
     fi

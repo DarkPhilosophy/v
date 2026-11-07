@@ -1,5 +1,18 @@
+diff --git a/src/plugins/hideAttachments/styles.css b/src/plugins/hideAttachments/styles.css
+index 4cbd10a6fcc915732e6fd86606562f24b0f722b6..bf5520ec84f104400a3a07366af4847c0bfac7d2 100644
+--- a/src/plugins/hideAttachments/styles.css
++++ b/src/plugins/hideAttachments/styles.css
+@@ -8,3 +8,8 @@
+ .vc-hideAttachments-no-content {
+     margin-top: 0;
+ }
++
++.vc-hideAttachments-clickable {
++    cursor: pointer;
++    text-decoration: underline dotted;
++}
 diff --git a/src/plugins/hideAttachments/index.tsx b/src/plugins/hideAttachments/index.tsx
-index 2eeff1d..8e7aec7 100644
+index 75924d018c0c3f24a4d7ecc816a21b7152eb5842..b70642add3a13ee6eea7a314a74a04db85ba596d 100644
 --- a/src/plugins/hideAttachments/index.tsx
 +++ b/src/plugins/hideAttachments/index.tsx
 @@ -20,14 +20,27 @@ import "./styles.css";
@@ -13,7 +26,7 @@ index 2eeff1d..8e7aec7 100644
  import { classes } from "@utils/misc";
 -import definePlugin from "@utils/types";
 +import definePlugin, { OptionType } from "@utils/types";
- import { Message } from "@vencord/discord-types";
+ import { BasicMessage } from "@vencord/discord-types";
  
  const KEY = "HideAttachments_HiddenIds";
 +const REVEALED_KEY = "HideAttachments_RevealedIds";
@@ -51,7 +64,7 @@ index 2eeff1d..8e7aec7 100644
 +
  migratePluginSettings("HideMedia", "HideAttachments");
  
- const hasMedia = (msg: Message) => msg.attachments.length > 0 || msg.embeds.length > 0 || msg.stickerItems.length > 0 || msg.components.length > 0;
+ const hasMedia = (msg: BasicMessage) => msg.attachments.length > 0 || msg.embeds.length > 0 || msg.stickerItems.length > 0 || msg.components.length > 0;
  
 +function isMediaHidden(messageId: string) {
 +    return settings.store.autoHide ? !revealedMessages.has(messageId) : hiddenMessages.has(messageId);
@@ -75,9 +88,9 @@ index 2eeff1d..8e7aec7 100644
 +    description: "Hide attachments and embeds, automatically or per message; click the placeholder to show them",
 +    settings,
      tags: ["Chat", "Appearance"],
-     authors: [Devs.Ven],
+     authors: [Devs.Ven, Devs.c0nnorgg],
      dependencies: ["MessageUpdaterAPI"],
-@@ -71,7 +108,7 @@ export default definePlugin({
+@@ -77,7 +114,7 @@ export default definePlugin({
          render(msg) {
              if (!hasMedia(msg) && !msg.messageSnapshots.some(s => hasMedia(s.message))) return null;
  
@@ -86,12 +99,14 @@ index 2eeff1d..8e7aec7 100644
  
              return {
                  label: isHidden ? "Show Media" : "Hide Media",
-@@ -83,23 +120,33 @@ export default definePlugin({
+@@ -87,23 +124,34 @@ export default definePlugin({
+         },
+     },
  
-     renderMessageAccessory({ message }) {
-         if (!this.shouldHide(message.id)) return null;
+-    renderMediaHidden(message: BasicMessage) {
++    renderMediaHidden(message: BasicMessage & { id: string; channel_id: string; messageSnapshots?: { message: BasicMessage; }[]; }) {
 +        if (!hasMedia(message) && !message.messageSnapshots?.some(s => hasMedia(s.message))) return null;
- 
++
          return (
 -            <span className={classes("vc-hideAttachments-accessory", !message.content && "vc-hideAttachments-no-content")}>
 -                Media Hidden
@@ -123,16 +138,3 @@ index 2eeff1d..8e7aec7 100644
 +        return isMediaHidden(messageId);
      },
  });
-diff --git a/src/plugins/hideAttachments/styles.css b/src/plugins/hideAttachments/styles.css
-index 4cbd10a..bf5520e 100644
---- a/src/plugins/hideAttachments/styles.css
-+++ b/src/plugins/hideAttachments/styles.css
-@@ -8,3 +8,8 @@
- .vc-hideAttachments-no-content {
-     margin-top: 0;
- }
-+
-+.vc-hideAttachments-clickable {
-+    cursor: pointer;
-+    text-decoration: underline dotted;
-+}

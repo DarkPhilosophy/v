@@ -214,7 +214,9 @@ fn build_at(dist: &Distribution, profile: &Profile, upstream: &str, cancel: &Can
         sink(Event::Step("Type-checking against upstream".into()));
         sink(Event::Progress(0.55));
         let mut tsc = tools.pnpm(&src);
-        tsc.args(["run", "testTsc"]);
+        // Upstream renamed `testTsc` to `test:ts`; accept either.
+        let script = if package["scripts"]["test:ts"].is_string() { "test:ts" } else { "testTsc" };
+        tsc.args(["run", script]);
         crate::process::run(tsc, "type check", cancel, &mut |l| sink(Event::Log(l))).map_err(|e| Drift(format!("{e:#}")))?;
     }
 

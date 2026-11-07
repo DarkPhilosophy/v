@@ -1,18 +1,18 @@
 diff --git a/src/api/Themes.ts b/src/api/Themes.ts
-index 9180faa..b094d18 100644
+index 9180faabc340a5a72401ad2a2a9aca93efaf7729..b094d18022464df4b5cbec7301bec30d69c01d11 100644
 --- a/src/api/Themes.ts
 +++ b/src/api/Themes.ts
 @@ -95,7 +95,7 @@ async function initThemes() {
  }
-
+ 
  function applyToPopout(popoutWindow: Window | undefined, key: string) {
 -    if (!popoutWindow?.document) return;
 +    if (!popoutWindow?.document || !vencordRootNode) return;
      // skip game overlay cuz it needs to stay transparent, themes broke it
      if (key === "DISCORD_OutOfProcessOverlay") return;
-
+ 
 diff --git a/src/plugins/_core/noTrack.ts b/src/plugins/_core/noTrack.ts
-index 5ba03b4..aad610d 100644
+index f2b29316d613023c4d956dcca9a20a17b1fa1b3b..871a4f6b138d6b3af2f1d851471273264515b7a9 100644
 --- a/src/plugins/_core/noTrack.ts
 +++ b/src/plugins/_core/noTrack.ts
 @@ -127,6 +127,12 @@ export default definePlugin({
@@ -29,7 +29,7 @@ index 5ba03b4..aad610d 100644
              }
          });
 diff --git a/src/preload.ts b/src/preload.ts
-index 5f7adb9..cefcbb7 100644
+index e0ce6bce345996ffb8dab5f8cc83a91f941e4ad9..952302d57245f47ef59c4acdd709e830efd00528 100644
 --- a/src/preload.ts
 +++ b/src/preload.ts
 @@ -20,6 +20,7 @@ import { debounce } from "@shared/debounce";
@@ -39,8 +39,8 @@ index 5f7adb9..cefcbb7 100644
 +import { installNoopSentryIpc } from "./sentryIpc";
  import VencordNative, { invoke, sendSync } from "./VencordNative";
  
- contextBridge.exposeInMainWorld("VencordNative", VencordNative);
-@@ -29,6 +30,12 @@ if (location.protocol !== "data:") {
+ 
+@@ -35,6 +36,12 @@ else {
      invoke(IpcEvents.INIT_FILE_WATCHERS);
  
      if (IS_DISCORD_DESKTOP) {
