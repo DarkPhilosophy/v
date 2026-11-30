@@ -17,6 +17,53 @@ index 386e4db..31db6c2 100644
 +++ b/src/plugins/_core/noTrack.ts
 @@ -108,6 +108,44 @@ export default definePlugin({
  
+     startAt: StartAt.Init,
+     start() {
++        // Discord's analytics transport posts to /science outside the TRACK event NoTrack
++        // already no-ops, and it uses XMLHttpRequest rather than fetch. Blocking the request
++        // at the network layer only produced a "net::ERR_BLOCKED_BY_CLIENT" console error for
++        // every heartbeat, so both transports are answered locally instead.
++        const realFetch = window.fetch.bind(window);
++        window.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
++            const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
++            if (url.includes("/api/") && url.includes("/science")) {
++                return Promise.resolve(new Response(null, { status: 204 }));
++            }
++            return realFetch(input, init);
++        }) as typeof window.fetch;
++
++        // Callers await these requests (quest completion runs through this path), so the
++        // emulated response has to look complete: DONE state, success status, empty body.
++        const realOpen = XMLHttpRequest.prototype.open;
++        const realSend = XMLHttpRequest.prototype.send;
++        const silentRequests = new WeakSet<XMLHttpRequest>();
++        XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, ...args: any[]) {
++            if (String(args[1]).includes("/science")) silentRequests.add(this);
++            return (realOpen as any).apply(this, args);
++        };
++        XMLHttpRequest.prototype.send = function (this: XMLHttpRequest, ...args: any[]) {
++            if (!silentRequests.has(this)) return (realSend as any).apply(this, args);
++            queueMicrotask(() => {
++                Object.defineProperties(this, {
++                    readyState: { configurable: true, get: () => 4 },
++                    status: { configurable: true, get: () => 204 },
++                    responseText: { configurable: true, get: () => "" },
++                    response: { configurable: true, get: () => "" }
++                });
++                this.dispatchEvent(new Event("readystatechange"));
++                this.dispatchEvent(new ProgressEvent("load"));
++                this.dispatchEvent(new ProgressEvent("loadend"));
++            });
++            return undefined;
++        };
++
+         // Sentry is initialized in its own WebpackInstance.
+         // It has everything it needs preloaded, so, it doesn't include any chunk loading functionality.
+         // Because of that, its WebpackInstance doesnt export wreq.m or wreq.c
+@@ -152,6 +190,12 @@ export default definePlugin({
+                 Reflect.deleteProperty(Function.prototype, "d");
+                 Reflect.deleteProperty(window, "DiscordSentry");
+ 
 +                window.addEventListener("error", event => {
 +                    if (event.error instanceof Error && event.error.message === "Sentry successfully disabled") {
 +                        event.preventDefault();
