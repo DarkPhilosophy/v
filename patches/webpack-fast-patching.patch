@@ -2,7 +2,7 @@ diff --git a/src/webpack/patchWebpack.ts b/src/webpack/patchWebpack.ts
 index b6a2c4c..11d2d2f 100644
 --- a/src/webpack/patchWebpack.ts
 +++ b/src/webpack/patchWebpack.ts
-@@ -501,7 +501,148 @@ function runFactoryWithWrap(patchedFactory: PatchedModuleFactory, thisArg: unkno
+@@ -483,7 +483,147 @@ function runFactoryWithWrap(patchedFactory: PatchedModuleFactory, moduleId: PropertyKey, thisArg: unknown, argArray: Parameters<MaybePatchedModuleFactory>) {
   * @param originalFactory The original module factory
   * @returns The patched module factory
   */
@@ -55,10 +55,9 @@ index b6a2c4c..11d2d2f 100644
 +    if (IS_REPORTER) return patchFactorySlow(moduleId, originalFactory);
 +
 +    const originalFactoryCode = String(originalFactory);
-+    const isArrowFunction = originalFactoryCode.startsWith("(");
 +    const anyStringFind = mayMatchStringFind(originalFactoryCode);
 +
-+    let patchedCode = "0," + (!isArrowFunction ? "function" : "") + originalFactoryCode.slice(originalFactoryCode.indexOf("("));
++    let patchedCode = wrapFactorySource(originalFactoryCode);
 +    const patchedBy = new Set<string>();
 +    const consumed: Patch[] = [];
 +    const warnings: string[] = [];
@@ -149,5 +148,5 @@ index b6a2c4c..11d2d2f 100644
 +
 +function patchFactorySlow(moduleId: PropertyKey, originalFactory: AnyModuleFactory): PatchedModuleFactory {
      const originalFactoryCode = String(originalFactory);
-     const isArrowFunction = originalFactoryCode.startsWith("(");
- 
+     let patchedCode = wrapFactorySource(originalFactoryCode);
+     let patchedSource = patchedCode;

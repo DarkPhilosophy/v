@@ -73,8 +73,8 @@
             "description": "Keeps analytics and Sentry off without failed sentry-ipc requests."
         },
         "cloudsync.patch": {
-            "title": "Cloud sync fix",
-            "description": "Fixes Vencord cloud settings sync."
+            "title": "Discord native CloudSync",
+            "description": "Only enables Discord's native CloudSync on Linux when the client reports the module installed."
         },
         "hide-media.patch": {
             "title": "HideMedia auto-hide",

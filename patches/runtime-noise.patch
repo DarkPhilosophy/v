@@ -12,12 +12,10 @@ index 9180faabc340a5a72401ad2a2a9aca93efaf7729..b094d18022464df4b5cbec7301bec30d
      if (key === "DISCORD_OutOfProcessOverlay") return;
  
 diff --git a/src/plugins/_core/noTrack.ts b/src/plugins/_core/noTrack.ts
-index f2b29316d613023c4d956dcca9a20a17b1fa1b3b..871a4f6b138d6b3af2f1d851471273264515b7a9 100644
+index 386e4db..31db6c2 100644
 --- a/src/plugins/_core/noTrack.ts
 +++ b/src/plugins/_core/noTrack.ts
-@@ -127,6 +127,12 @@ export default definePlugin({
-                 Reflect.deleteProperty(Function.prototype, "d");
-                 Reflect.deleteProperty(window, "DiscordSentry");
+@@ -108,6 +108,44 @@ export default definePlugin({
  
 +                window.addEventListener("error", event => {
 +                    if (event.error instanceof Error && event.error.message === "Sentry successfully disabled") {

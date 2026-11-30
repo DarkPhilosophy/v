@@ -4,7 +4,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 HELPER="$ROOT/scripts/package-vencord-asar.sh"
 SEED_HELPER="$ROOT/scripts/stage-userplugin-seeds.sh"
-UPDATE_PATCH="$ROOT/patches/update.patch"
+UPDATE_IMPL="$ROOT/core/src/main/updater/custom.ts"
 INSTALLER="$ROOT/i"
 RUNTIME_NOISE_PATCH="$ROOT/patches/runtime-noise.patch"
 DETECTOR="$ROOT/scripts/detect-discord.py"
@@ -12,7 +12,7 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT INT TERM
 [ -d "$ROOT/core/src/userplugins" ]
 [ ! -e "$ROOT/userplugins" ]
-git apply --numstat "$UPDATE_PATCH" >/dev/null
+git apply --numstat "$ROOT/patches/update.patch" >/dev/null
 
 mkdir -p "$WORK/dist/nested" "$WORK/src/userplugins/mediaPlaybackSpeed" "$WORK/src/userplugins/platformSpoofer" "$WORK/src/userplugins/questCompleter"
 printf '%s\n' 'module.exports = 1;' > "$WORK/dist/patcher.js"
@@ -109,9 +109,11 @@ if "$HELPER" "$WORK/missing" "$WORK/existing.asar" 2>/dev/null; then
     echo 'expected packaging failure' >&2
     exit 1
 fi
-python3 - "$UPDATE_PATCH" "$INSTALLER" "$DETECTOR" "$RUNTIME_NOISE_PATCH" "$ROOT/core/src/sentryIpc.ts" "$ROOT/core/src/userplugins/platformSpoofer/index.tsx" "$ROOT/patches/cloudsync.patch" <<'PY'
+python3 - "$UPDATE_IMPL" "$INSTALLER" "$DETECTOR" "$RUNTIME_NOISE_PATCH" "$ROOT/core/src/sentryIpc.ts" "$ROOT/core/src/userplugins/platformSpoofer/index.tsx" "$ROOT/patches/cloudsync.patch" <<'PY'
 from pathlib import Path
 import sys
+import re
+import subprocess
 
 patch = Path(sys.argv[1]).read_text(encoding="utf-8")
 installer = Path(sys.argv[2]).read_text(encoding="utf-8")
@@ -158,8 +160,35 @@ assert 'sendStructuredLog() { }' in sentry_ipc
 assert 'sendMetric() { }' in sentry_ipc
 assert 'playstation: { label: "PlayStation", os: "Playstation", browser: "Discord Embedded" }' in platform_spoofer
 assert 'xbox: { label: "Xbox", os: "Xbox", browser: "Discord Embedded" }' in platform_spoofer
-assert 'find: "CloudSync is not supported on this platform"' in cloudsync_patch
-assert 'replace: "$&||(0,$1.isLinux)()"' in cloudsync_patch
+# Run the actual patch replacement against a minified-shaped capability gate.
+match, replacement = re.search(
+    r"^\+\s*match: /(.+)/,\n\+\s*replace: (.+)$", cloudsync_patch, re.MULTILINE
+).groups()
+subprocess.run(["node", "-e", r"""
+    const assert = require("node:assert/strict");
+    const vm = require("node:vm");
+    const [, match, replacement] = process.argv;
+    const stock = 'p.isPlatformEmbedded&&((0,p.m)()||(0,p.w)()&&"arm64"!==n.os.architecture)';
+    const code = stock.replace(new RegExp(match.replaceAll("\\i", "[A-Za-z_$][\\w$]*")), vm.runInNewContext(replacement));
+    assert.notEqual(code, stock, "CloudSync patch must match the embedded capability gate");
+
+    function supported({ platform, embedded = true, versions, mac = false, windows = false, architecture = "x64" }) {
+        return vm.runInNewContext(code, {
+            p: { isPlatformEmbedded: embedded, m: () => mac, w: () => windows },
+            n: { os: { architecture } },
+            navigator: { platform },
+            DiscordNative: versions === undefined ? undefined : { app: { getModuleVersions: () => versions } },
+        });
+    }
+
+    assert.equal(supported({ platform: "Linux x86_64", versions: {} }), false, "Linux without the module must not initialize CloudSync");
+    assert.equal(supported({ platform: "Linux x86_64" }), false, "a missing native bridge must fail closed");
+    assert.equal(supported({ platform: "Linux x86_64", versions: { discord_cloudsync: 1 } }), true);
+    assert.equal(supported({ platform: "Linux x86_64", embedded: false, versions: { discord_cloudsync: 1 } }), false);
+    assert.equal(supported({ platform: "MacIntel", mac: true }), true);
+    assert.equal(supported({ platform: "Win32", windows: true }), true);
+    assert.equal(supported({ platform: "Win32", windows: true, architecture: "arm64" }), false);
+""", match, replacement], check=True)
 assert "cloudsync.patch" in series and "hide-media.patch" in series
 assert 'playstation: { label: "PlayStation", os: "Playstation", browser: "Discord Client" }' not in platform_spoofer
 assert 'xbox: { label: "Xbox", os: "Xbox", browser: "Discord Client" }' not in platform_spoofer

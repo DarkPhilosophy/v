@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+import * as DataStore from "@api/DataStore";
 import { definePluginSettings } from "@api/Settings";
 import { Button } from "@components/Button";
 import { Paragraph } from "@components/Paragraph";
@@ -11,10 +12,10 @@ import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import type { ToastVariant } from "@vencord/discord-types";
 import { findByProps } from "@webpack";
-import { FluxDispatcher, RestAPI, showToast } from "@webpack/common";
+import { FluxDispatcher, RestAPI, showToast, UserStore } from "@webpack/common";
 
 import { createDeferredHandler, type DeferredHandler } from "./deferredHandler";
-import { createHeartbeatWait, getCompletionBatch, getEnrollmentBatch, getNextAutomationDelayMs, getRateLimitDelayMs, readTaskProgress, resolveEnrolledStatus, runConcurrentQuestBatch } from "./resilience";
+import { createHeartbeatWait, getCompletionBatch, getEnrollmentBatch, getNextAutomationDelayMs, getRateLimitDelayMs, isAccessDeniedError, readTaskProgress, resolveEnrolledStatus, runQuestCompletionBatch } from "./resilience";
 import { isAutomatableQuest } from "./taskSupport";
 
 
@@ -202,17 +203,18 @@ async function completeQuest(quest: Quest): Promise<void> {
         let done = readTaskProgress(quest.userStatus, taskName);
         toast(`${appName}: watching video ${done}/${secondsNeeded}s`);
         while (done < secondsNeeded) {
-            const maxByElapsed = Math.floor(Date.now() / 1000) - enrolledAt;
-            const jump = Math.floor(Math.random() * 12) + 1;
-            const next = Math.min(secondsNeeded, done + jump, maxByElapsed);
-            if (next <= done) {
-                await sleep(Math.floor(Math.random() * 3000) + 2000);
+            // Only claim the time that really passed since enrollment. Jumping ahead of
+            // wall clock is what makes the progress impossible for a person to produce.
+            const maxByElapsed = Math.floor(Date.now() / 1000 - enrolledAt);
+            if (maxByElapsed <= done) {
+                await sleep(3_000);
                 continue;
             }
+            const next = Math.min(secondsNeeded, maxByElapsed);
             await RestAPI.post({ url: `/quests/${quest.id}/video-progress`, body: { timestamp: next } });
             done = next;
             logger.info(`${appName} video ${done}/${secondsNeeded}s`);
-            await sleep(Math.floor(Math.random() * 4000) + 3000);
+            await sleep(4_000);
         }
         await RestAPI.post({ url: `/quests/${quest.id}/video-progress`, body: { timestamp: secondsNeeded } });
         logger.info(`${appName}: video complete (${secondsNeeded}s)`);
@@ -324,9 +326,49 @@ async function completeQuest(quest: Quest): Promise<void> {
 
 let running = false;
 let autoEnrollBlockedUntil = 0;
+// Discord answering 401/403 means the account may not use quests right now (restricted
+// account, captcha gate, missing access). Retrying cannot fix that, and every retry is
+// another refused request, so automation stays off for a while. The deadline is stored,
+// otherwise every Discord restart would clear it and immediately probe the API again.
+const ACCESS_DENIED_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+const ACCESS_DENIED_KEY = "QuestCompleterAccessDeniedUntil";
+let accessDeniedUntil = 0;
+let accessDeniedLoadedFor: string | undefined;
+
+/** The pause belongs to the account Discord refused. Another account signing in on the
+ * same install must not inherit it. */
+function accessDeniedKey(): string {
+    const id = UserStore.getCurrentUser()?.id;
+    return id ? `${ACCESS_DENIED_KEY}:${id}` : ACCESS_DENIED_KEY;
+}
+
+async function loadAccessDenied(): Promise<number> {
+    const key = accessDeniedKey();
+    if (accessDeniedLoadedFor === key) return accessDeniedUntil;
+    accessDeniedLoadedFor = key;
+    accessDeniedUntil = 0;
+    const stored = await DataStore.get<number>(key).catch(() => undefined);
+    if (typeof stored === "number" && Number.isFinite(stored)) accessDeniedUntil = stored;
+    return accessDeniedUntil;
+}
+
+async function pauseAutomation(): Promise<void> {
+    const key = accessDeniedKey();
+    accessDeniedLoadedFor = key;
+    accessDeniedUntil = Date.now() + ACCESS_DENIED_COOLDOWN_MS;
+    await DataStore.set(key, accessDeniedUntil).catch(() => undefined);
+}
+
 async function completeAll(silent = false): Promise<void> {
     if (running) {
         if (!silent) toast("Already running.", "critical");
+        return;
+    }
+    const pauseUntil = await loadAccessDenied();
+    if (Date.now() < pauseUntil) {
+        const minutes = Math.ceil((pauseUntil - Date.now()) / 60_000);
+        logger.info(`Quest automation paused for ${minutes} more minute(s) after Discord refused access`);
+        if (!silent) toast(`Quest automation is paused for ${minutes} more minute(s): Discord refused the quest requests.`, "critical");
         return;
     }
     const questsStore = getStore<QuestsStore>("getQuest", "quests");
@@ -366,6 +408,12 @@ async function completeAll(silent = false): Promise<void> {
                     logger.info(`Enrolled: ${quest.config.messages.questName}`);
                     if (!silent) toast(`${getAppName(quest)}: enrolled`);
                 } catch (err) {
+                    if (isAccessDeniedError(err)) {
+                        await pauseAutomation();
+                        logger.warn("Enrollment refused (HTTP 401/403); pausing quest automation for 6 hours");
+                        if (!silent) toast("Discord refused quest enrollment. Automation paused for 6 hours.", "critical");
+                        break;
+                    }
                     const retryDelayMs = getRateLimitDelayMs(err);
                     logger.error("Enroll failed", quest.config.messages.questName, err);
                     if (!silent) toast(`Enroll failed: ${quest.config.messages.questName}`, "critical");
@@ -386,6 +434,13 @@ async function completeAll(silent = false): Promise<void> {
         toast(`${notEnrolled.length} quest(s) not enrolled. Enable "autoEnroll" or accept them manually.`);
     }
 
+    // Enrollment already proved Discord refuses this account; completing now would only
+    // send the same refused requests through a different endpoint.
+    if (Date.now() < accessDeniedUntil) {
+        logger.info("Quest automation paused after Discord refused enrollment in this run");
+        return;
+    }
+
     if (!todo.length) {
         if (!silent) toast("No enrolled quests to complete.");
         return;
@@ -398,20 +453,20 @@ async function completeAll(silent = false): Promise<void> {
     logger.info(`Starting completion of ${completionBatch.length}/${todo.length} quest(s): ${completionBatch.map(q => q.config.messages.questName).join(", ")}`);
     let successfulQuests = 0;
     try {
-        await runConcurrentQuestBatch(
+        const outcome = await runQuestCompletionBatch(
             completionBatch,
-            isVideoQuest,
-            async quest => {
-                try {
-                    await completeQuest(quest);
-                    successfulQuests++;
-                } catch (err) {
-                    logger.error("Failed for quest", quest.config.messages.questName, err);
-                    if (!silent) toast(`Error: ${quest.config.messages.questName}`, "critical");
-                }
+            quest => completeQuest(quest),
+            async () => {
+                await pauseAutomation();
+                logger.warn("Discord refused quest requests (HTTP 401/403); pausing automation for 6 hours");
+                if (!silent) toast("Discord refused the quest requests. Automation paused for 6 hours.", "critical");
             },
-            3
+            (err, quest) => {
+                logger.error("Failed for quest", quest.config.messages.questName, err);
+                if (!silent) toast(`Error: ${quest.config.messages.questName}`, "critical");
+            },
         );
+        successfulQuests = outcome.completed;
         logger.info("Quest batch processed");
         if (!silent) toast("Done. Check Gift Inventory.", "success");
     } finally {

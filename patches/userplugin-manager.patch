@@ -62,9 +62,10 @@ diff --git a/src/VencordNative.ts b/src/VencordNative.ts
 index 67ea7a09209bf8f6f5813ff3be549fcd1fcae2d9..d824d844bf206c5edabeb67a2bc920bb50b9b55d 100644
 --- a/src/VencordNative.ts
 +++ b/src/VencordNative.ts
-@@ -9,6 +9,16 @@ import type { CspRequestResult } from "@main/csp/manager";
+@@ -9,7 +9,17 @@ import type { CspRequestResult } from "@main/csp/manager";
  import type { PluginIpcMappings } from "@main/ipcPlugins";
  import type { UserThemeHeader } from "@main/themes";
+ import { UpdateData } from "@main/updater";
  import { IpcEvents } from "@shared/IpcEvents";
 +import type {
 +    StageAdoptInput,

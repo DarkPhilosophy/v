@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { createDeferredHandler } from "../core/src/userplugins/questCompleter/deferredHandler.ts";
 import { isAutomatableQuest } from "../core/src/userplugins/questCompleter/taskSupport.ts";
-import { createHeartbeatWait, getCompletionBatch, getEnrollmentBatch, getNextAutomationDelayMs, getRateLimitDelayMs, resolveEnrolledStatus, runConcurrentQuestBatch } from "../core/src/userplugins/questCompleter/resilience.ts";
+import { createHeartbeatWait, getCompletionBatch, getEnrollmentBatch, getNextAutomationDelayMs, getRateLimitDelayMs, isAccessDeniedError, resolveEnrolledStatus, runConcurrentQuestBatch, runQuestCompletionBatch } from "../core/src/userplugins/questCompleter/resilience.ts";
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));
 
@@ -274,6 +274,29 @@ test("consecutive Quest heartbeat failures give up with the real error", async (
     await assert.rejects(wait.promise, /heartbeat failed 3 times in a row.*upstream exploded/);
 });
 
+test("a refused heartbeat ends the wait with the HTTP status that caused it", async () => {
+    const { dispatcher, emit } = makeDispatcher();
+    const timers = makeTimers();
+    let cleaned = 0;
+    const wait = createHeartbeatWait(dispatcher, "quest-1", "PLAY_ON_DESKTOP", 60, () => { cleaned++; }, {
+        idleMs: 10_000,
+        maxConsecutiveFailures: 5,
+        setTimer: timers.setTimer,
+        clearTimer: timers.clearTimer,
+        setPoll: timers.setPoll,
+        clearPoll: timers.clearPoll,
+    });
+
+    emit("QUESTS_SEND_HEARTBEAT_FAILURE", { questId: "quest-1", status: 403, body: { message: "Forbidden" } });
+
+    await assert.rejects(wait.promise, (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /heartbeat refused \(HTTP 403\)/);
+        return isAccessDeniedError(error);
+    });
+    assert.equal(cleaned, 1, "the spoof is removed as soon as Discord refuses the heartbeat");
+});
+
 test("Quest heartbeat wait resolves on Map-shaped progress and completedAt", async () => {
     const { dispatcher, emit } = makeDispatcher();
     const timers = makeTimers();
@@ -381,6 +404,91 @@ test("video quests run concurrently while play quests stay serial", async () => 
     assert.equal(peak.some(snapshot => snapshot.includes("play-1") && snapshot.includes("play-2")), false);
     resolve();
     await run;
+});
+
+test("only 401 and 403 count as Discord refusing quest access", () => {
+    assert.equal(isAccessDeniedError({ status: 403 }), true);
+    assert.equal(isAccessDeniedError({ status: 401 }), true);
+    assert.equal(isAccessDeniedError({ status: 429 }), false);
+    assert.equal(isAccessDeniedError({ status: 500 }), false);
+    assert.equal(isAccessDeniedError(new Error("network")), false);
+    assert.equal(isAccessDeniedError(undefined), false);
+});
+
+test("a refused quest request stops the rest of the batch", async () => {
+    const requested: string[] = [];
+    const failures: string[] = [];
+    const refusals: unknown[] = [];
+
+    const outcome = await runQuestCompletionBatch(
+        ["a", "b", "c"],
+        async quest => {
+            requested.push(quest);
+            if (quest === "a") throw { status: 403, body: { message: "Forbidden", code: 0 } };
+        },
+        error => refusals.push(error),
+        (_error, quest) => failures.push(quest),
+    );
+
+    assert.deepEqual(requested, ["a"], "no further quest may be sent after refusal");
+    assert.equal(outcome.completed, 0);
+    assert.equal(outcome.refused, true);
+    assert.equal(refusals.length, 1);
+    assert.deepEqual(failures, []);
+});
+
+test("ordinary quest failures do not stop the batch", async () => {
+    const requested: string[] = [];
+    const failures: string[] = [];
+    let refusals = 0;
+
+    const outcome = await runQuestCompletionBatch(
+        ["a", "b"],
+        async quest => {
+            requested.push(quest);
+            if (quest === "a") throw { status: 500 };
+        },
+        () => { refusals++; },
+        (_error, quest) => failures.push(quest),
+    );
+
+    assert.deepEqual(requested, ["a", "b"]);
+    assert.equal(outcome.completed, 1);
+    assert.equal(outcome.refused, false);
+    assert.equal(refusals, 0);
+    assert.deepEqual(failures, ["a"]);
+});
+
+test("quest completion runs one quest at a time", async () => {
+    const order: string[] = [];
+    const gates: Array<() => void> = [];
+    let active = 0;
+    let maxActive = 0;
+
+    const run = runQuestCompletionBatch(
+        ["a", "b", "c"],
+        quest => {
+            active++;
+            maxActive = Math.max(maxActive, active);
+            order.push(quest);
+            const { promise, resolve } = Promise.withResolvers<void>();
+            gates.push(resolve);
+            return promise.then(() => { active--; });
+        },
+        () => { },
+        () => { },
+    );
+
+    for (const quest of ["a", "b", "c"]) {
+        await flush();
+        assert.deepEqual(order, ["a", "b", "c"].slice(0, order.length), "quests start in order");
+        assert.equal(order.at(-1), quest, "the next quest only starts after the previous one finishes");
+        gates.at(-1)!();
+    }
+
+    await run;
+    assert.equal(maxActive, 1, "two quests must never be in flight together");
+    assert.deepEqual(order, ["a", "b", "c"]);
 });
 
 test("enrollment maps Discord's current raw user-status response", () => {

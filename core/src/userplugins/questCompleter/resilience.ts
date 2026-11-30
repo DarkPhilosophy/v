@@ -70,11 +70,20 @@ export function isQuestStatusComplete(userStatus: QuestUserStatusLike | null | u
     return readTaskProgress(userStatus, taskName) >= secondsNeeded;
 }
 
+function readHeartbeatStatus(event: unknown): number | undefined {
+    const error = event && typeof event === "object" && "error" in event ? event.error : event;
+    if (!error || typeof error !== "object") return;
+    const status = "status" in error ? error.status : undefined;
+    const httpStatus = "httpStatus" in error ? error.httpStatus : undefined;
+    const value = status ?? httpStatus;
+    return typeof value === "number" ? value : undefined;
+}
+
 function describeHeartbeatFailure(event: unknown): string {
-    const e = (event as { error?: unknown })?.error ?? event;
+    const e = (event as { error?: unknown; })?.error ?? event;
     const parts: string[] = [];
-    const status = (e as { status?: unknown; httpStatus?: unknown })?.status ?? (e as { httpStatus?: unknown })?.httpStatus;
-    if (typeof status === "number") parts.push(`HTTP ${status}`);
+    const status = readHeartbeatStatus(event);
+    if (status !== undefined) parts.push(`HTTP ${status}`);
     const code = (e as { body?: { code?: unknown }; code?: unknown })?.body?.code ?? (e as { code?: unknown })?.code;
     if ((typeof code === "string" || typeof code === "number") && code !== status) parts.push(`code ${code}`);
     const message = (e as { body?: { message?: unknown }; message?: unknown })?.body?.message ?? (e as { message?: unknown })?.message;
@@ -163,6 +172,13 @@ export function createHeartbeatWait(
         failedBeats++;
         consecutiveFailures++;
         lastFailure = describeHeartbeatFailure(rawEvent);
+        const refusalStatus = readHeartbeatStatus(rawEvent);
+        // A refused heartbeat means Discord will reject every following beat for the
+        // same reason, so waiting out the remaining minutes only adds refused requests.
+        if (isAccessDeniedError({ status: refusalStatus })) {
+            settle(Object.assign(new Error(`heartbeat refused (HTTP ${refusalStatus}): ${lastFailure}`), { status: refusalStatus }));
+            return;
+        }
         if (consecutiveFailures >= maxConsecutiveFailures) {
             settle(new Error(`heartbeat failed ${consecutiveFailures} times in a row: ${lastFailure}`));
             return;
@@ -211,6 +227,15 @@ export function getRateLimitDelayMs(error: unknown): number | undefined {
     return typeof retryAfter === "number" && Number.isFinite(retryAfter)
         ? Math.max(1_000, retryAfter * 1_000)
         : 1_000;
+}
+
+/** Discord refused this account's quest requests (401/403: restricted, missing
+ * access, or a changed gate). Retrying cannot fix it and hammering the endpoint
+ * makes it worse, so callers stop the batch and back off instead. */
+export function isAccessDeniedError(error: unknown): boolean {
+    if (!error || typeof error !== "object" || !("status" in error)) return false;
+    const { status } = error;
+    return status === 401 || status === 403;
 }
 
 export function getEnrollmentBatch<T>(quests: readonly T[]): T[] {
@@ -356,5 +381,36 @@ export async function runConcurrentQuestBatch<T>(
             for (const item of serial) await worker(item);
         })()
     ]);
+}
+
+export interface QuestCompletionBatchResult {
+    completed: number;
+    refused: boolean;
+}
+
+/** Runs a completion batch strictly one quest at a time and stops issuing quest
+ * requests once Discord refuses access. Two quests in flight at once — or a video
+ * next to a spoofed game — cannot be produced by a person. */
+export async function runQuestCompletionBatch<T>(
+    items: readonly T[],
+    complete: (item: T) => Promise<void>,
+    onRefused: (error: unknown) => void | Promise<void>,
+    onFailure: (error: unknown, item: T) => void
+): Promise<QuestCompletionBatchResult> {
+    let completed = 0;
+    for (const item of items) {
+        try {
+            await complete(item);
+            completed++;
+        } catch (error) {
+            if (!isAccessDeniedError(error)) {
+                onFailure(error, item);
+                continue;
+            }
+            await onRefused(error);
+            return { completed, refused: true };
+        }
+    }
+    return { completed, refused: false };
 }
 
