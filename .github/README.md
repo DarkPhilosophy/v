@@ -53,7 +53,7 @@ Patches to Vencord, applied in this order:
 | **Custom updater** (`update.patch`) | In-app updater that rebuilds this distribution and keeps your selection. | required |
 | **User Plugin Manager** (`userplugin-manager.patch`) | Installs and updates custom plugins from Discord settings. | required |
 | **NoTrack hardening** (`runtime-noise.patch`) | Keeps analytics and Sentry off without failed sentry-ipc requests. | optional |
-| **Cloud sync fix** (`cloudsync.patch`) | Fixes Vencord cloud settings sync. | optional |
+| **Discord native CloudSync** (`cloudsync.patch`) | Only enables Discord's native CloudSync on Linux when the client reports the module installed. | optional |
 | **HideMedia auto-hide** (`hide-media.patch`) | Media is not loaded until you click it. | optional |
 | **Performance attribution** (`perf-attribution.patch`) | Times plugin renders and event handlers for PerfMonitor. | optional |
 | **Fast startup patching** (`webpack-fast-patching.patch`) | Skips modules no plugin patches and compiles each patched module once. | optional |
