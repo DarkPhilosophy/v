@@ -13,24 +13,21 @@ import definePlugin, { OptionType, StartAt } from "@utils/types";
 import { Menu } from "@webpack/common";
 import { waitForStore } from "@webpack/common/internal";
 
-
 const logger = new Logger("PlatformSpoofer");
 
 // ── Types ──
 
-/** Discord's GatewaySocket. Current clients can send IDENTIFY through either
- * handleIdentify()/webSocket.send() or socket.send(), so both paths are patched. */
+/** Discord's GatewaySocket. IDENTIFY is built from handleIdentify()'s returned object
+ * (patched at _doIdentify) or sent through socket.send(); only those objects are changed,
+ * never encoded gateway frames. */
 interface GatewaySocket {
     send(...args: unknown[]): void;
     handleIdentify?: (...args: unknown[]) => void;
-    webSocket?: { send(data: unknown): void; } | null;
-    compressionHandler?: Record<string, unknown> | null;
     close(...args: unknown[]): void;
     connect?(): void;
     seq?: number | null;
     sessionId?: string | null;
 }
-type WebSocketLike = NonNullable<GatewaySocket["webSocket"]>;
 
 interface GatewayConnectionStoreType {
     getSocket(): GatewaySocket | null;
@@ -53,72 +50,27 @@ const PLATFORMS = {
 
 type PlatformKey = keyof typeof PLATFORMS;
 
-
 // ── Patch state ──
 interface SocketPatch {
     originalHandleIdentify: ((...args: unknown[]) => void) | undefined;
     originalSend: (...args: unknown[]) => void;
-    wrappedWebSocket?: WebSocketLike;
-    originalWsSend?: (data: unknown) => void;
-    compressionHandler?: Record<string, unknown>;
-    compressionMethod?: string;
-    originalCompressionMethod?: (...args: unknown[]) => unknown;
 }
 const patchedSockets = new Map<GatewaySocket, SocketPatch>();
 let realStore: GatewayConnectionStoreType | null = null;
 let originalGetSocket: (() => GatewaySocket | null) | null = null;
 let identifyLogged = false;
-let wsCallLogged = false;
-let wsParseFailureLogged = false;
-let compressionDiagnosticLogged = false;
 let pluginGeneration = 0;
-let initialReconnectTimer: NodeJS.Timeout | null = null;
-let initialReconnectAttempted = false;
-let pendingPlatformReconnect = false;
-let erlpackModule: Record<string, unknown> | null = null;
-let originalErlpackPack: ((...args: unknown[]) => unknown) | null = null;
-let earlyFastConnectTimer: NodeJS.Timeout | null = null;
-let earlyFastConnectSocket: WebSocketLike | null = null;
-let originalEarlyFastConnectSend: ((data: unknown) => void) | null = null;
 
-function scheduleInitialPlatformReconnect(): void {
-    if (initialReconnectTimer || initialReconnectAttempted) return;
-    initialReconnectTimer = setTimeout(() => {
-        initialReconnectTimer = null;
-        if (identifyLogged || initialReconnectAttempted) return;
-        initialReconnectAttempted = true;
-        logger.info("Initial IDENTIFY was not intercepted; reconnecting gateway once");
-        reconnectGateway();
-    }, 1500);
-}
-
-
-interface DecodedPayload {
-    text: string;
-    encode(text: string): unknown;
-}
-
-function decodeGatewayPayload(data: unknown): DecodedPayload | null {
-    if (typeof data === "string") {
-        return { text: data, encode: text => text };
-    }
-
-    if (data instanceof ArrayBuffer) {
-        return {
-            text: new TextDecoder().decode(data),
-            encode: text => new TextEncoder().encode(text).buffer
-        };
-    }
-
-    if (ArrayBuffer.isView(data)) {
-        const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-        return {
-            text: new TextDecoder().decode(bytes),
-            encode: text => new TextEncoder().encode(text)
-        };
-    }
-
-    return null;
+// Applied to IDENTIFY and to X-Super-Properties alike, so the token keeps one identity:
+// spoofing only IDENTIFY got the session revoked right after it. Generic "Embedded" keeps
+// the real os (verified valid); consoles send their documented os ("Playstation", "Xbox").
+// Only objects are changed; encoded gateway frames are never rewritten.
+function spoofProperties(properties: Record<string, unknown>): boolean {
+    const platform = PLATFORMS[settings.store.platform as PlatformKey];
+    if (!platform) return false;
+    if (settings.store.platform !== "embedded") properties.os = platform.os;
+    properties.browser = platform.browser;
+    return true;
 }
 
 function patchIdentifyObject(value: unknown): boolean {
@@ -127,252 +79,19 @@ function patchIdentifyObject(value: unknown): boolean {
     if (payload.op !== 2 || payload.d == null || typeof payload.d !== "object") return false;
     const data = payload.d as Record<string, unknown>;
     if (data.properties == null || typeof data.properties !== "object") return false;
-
-    const properties = data.properties as Record<string, unknown>;
-    const platform = PLATFORMS[settings.store.platform as PlatformKey];
-    if (!platform) return false;
-    if (platform.os) properties.os = platform.os;
-    if (platform.browser) properties.browser = platform.browser;
-    return true;
+    return spoofProperties(data.properties as Record<string, unknown>);
 }
 
 function patchIdentifyData(value: unknown): boolean {
     if (value == null || typeof value !== "object") return false;
     const data = value as Record<string, unknown>;
     if (data.properties == null || typeof data.properties !== "object") return false;
-
-    const properties = data.properties as Record<string, unknown>;
-    const platform = PLATFORMS[settings.store.platform as PlatformKey];
-    if (!platform) return false;
-    properties.os = platform.os;
-    properties.browser = platform.browser;
-    return true;
-}
-
-function patchEncodedIdentify(data: unknown): { data: unknown; patched: boolean; } {
-    if (patchIdentifyObject(data)) return { data, patched: true };
-    const decoded = decodeGatewayPayload(data);
-    if (!decoded) return { data, patched: false };
-
-    try {
-        const parsed = JSON.parse(decoded.text);
-        if (!patchIdentifyObject(parsed)) return { data, patched: false };
-        return { data: decoded.encode(JSON.stringify(parsed)), patched: true };
-    } catch {
-        return { data, patched: false };
-    }
-}
-
-function patchNativeErlpackIdentify(data: unknown): { data: unknown; patched: boolean; } {
-    if (!(data instanceof ArrayBuffer) && !ArrayBuffer.isView(data)) {
-        return { data, patched: false };
-    }
-
-    try {
-        const candidate = DiscordNative.nativeModules.requireModule("discord_erlpack") as unknown;
-        if (candidate == null || typeof candidate !== "object") {
-            return { data, patched: false };
-        }
-
-        const module = candidate as Record<string, unknown>;
-        const { pack } = module;
-        const { unpack } = module;
-        if (typeof pack !== "function" || typeof unpack !== "function") {
-            return { data, patched: false };
-        }
-
-        const bytes = data instanceof ArrayBuffer
-            ? new Uint8Array(data)
-            : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-        const decoded = unpack.call(module, bytes);
-        if (!patchIdentifyObject(decoded)) {
-            return { data, patched: false };
-        }
-
-        const packed = pack.call(module, decoded);
-        return { data: packed instanceof Uint8Array ? packed.buffer : packed, patched: true };
-    } catch {
-        return { data, patched: false };
-    }
-}
-
-function wrapCompressionHandler(socket: GatewaySocket, patch: SocketPatch): void {
-    const handler = socket.compressionHandler;
-    if (!handler || patch.compressionHandler === handler) return;
-
-    const prototype = Object.getPrototypeOf(handler) as Record<string, unknown> | null;
-    const method = ["compress", "encode"].find(name =>
-        typeof handler[name] === "function" || typeof prototype?.[name] === "function"
-    );
-    if (!method) {
-        if (!compressionDiagnosticLogged) {
-            compressionDiagnosticLogged = true;
-            const methods = [...new Set([
-                ...Object.keys(handler),
-                ...Object.getOwnPropertyNames(prototype ?? {})
-            ])].filter(name => typeof handler[name] === "function" || typeof prototype?.[name] === "function");
-            logger.info("Compression handler methods:", methods.join(",") || "none");
-        }
-        return;
-    }
-
-    const original = (handler[method] ?? prototype?.[method]) as (...args: unknown[]) => unknown;
-    patch.compressionHandler = handler;
-    patch.compressionMethod = method;
-    patch.originalCompressionMethod = original;
-    handler[method] = function interceptedCompression(...args: unknown[]): unknown {
-        const result = patchEncodedIdentify(args[0]);
-        if (result.patched) {
-            args[0] = result.data;
-            if (!identifyLogged) {
-                identifyLogged = true;
-                logger.info("IDENTIFY patched before compression:", settings.store.platform);
-            }
-        }
-        return original.apply(this, args);
-    };
-    logger.info("Compression handler wrapped:", method);
-}
-
-function wrapErlpack(): void {
-    if (!IS_DISCORD_DESKTOP || originalErlpackPack) return;
-
-    try {
-        const candidate = DiscordNative.nativeModules.requireModule("discord_erlpack") as unknown;
-        if (candidate == null || typeof candidate !== "object") {
-            logger.info("discord_erlpack module unavailable");
-            return;
-        }
-
-        const module = candidate as Record<string, unknown>;
-        if (typeof module.pack !== "function") {
-            logger.info("discord_erlpack methods:", Object.keys(module).filter(key => typeof module[key] === "function").join(",") || "none");
-            return;
-        }
-
-        const original = module.pack.bind(module) as (...args: unknown[]) => unknown;
-        erlpackModule = module;
-        originalErlpackPack = original;
-        module.pack = (...args: unknown[]): unknown => {
-            if (patchIdentifyObject(args[0]) && !identifyLogged) {
-                identifyLogged = true;
-                logger.info("IDENTIFY patched before ETF encoding:", settings.store.platform);
-            }
-            return original(...args);
-        };
-        logger.info("discord_erlpack.pack wrapped");
-    } catch {
-        logger.info("discord_erlpack module unavailable");
-    }
-}
-function patchEarlyFastConnectSocket(): boolean {
-    const windowWithFastConnect = window as Window & { _ws?: { ws?: WebSocketLike | null; }; };
-    const socket = windowWithFastConnect._ws?.ws;
-    if (!socket || typeof socket.send !== "function") return false;
-    if (socket === earlyFastConnectSocket) return true;
-
-    if (earlyFastConnectSocket && originalEarlyFastConnectSend) {
-        earlyFastConnectSocket.send = originalEarlyFastConnectSend;
-        earlyFastConnectSocket = null;
-        originalEarlyFastConnectSend = null;
-    }
-
-    const originalSend = socket.send.bind(socket) as (data: unknown) => void;
-    earlyFastConnectSocket = socket;
-    originalEarlyFastConnectSend = originalSend;
-    socket.send = function interceptedInitialGatewaySend(data: unknown): void {
-        const nativePatched = patchNativeErlpackIdentify(data);
-        const patched = nativePatched.patched ? nativePatched : patchEncodedIdentify(data);
-        if (patched.patched) {
-            identifyLogged = true;
-            logger.info("Initial IDENTIFY patched before fast-connect send:", settings.store.platform);
-            socket.send = originalSend;
-            earlyFastConnectSocket = null;
-            originalEarlyFastConnectSend = null;
-            if (earlyFastConnectTimer !== null) {
-                clearInterval(earlyFastConnectTimer);
-                earlyFastConnectTimer = null;
-            }
-            originalSend(patched.data);
-            return;
-        }
-        originalSend(data);
-    };
-    logger.info("FAST CONNECT send wrapper installed");
-    return true;
-}
-
-function scheduleEarlyFastConnectPatch(generation: number): void {
-    if (earlyFastConnectTimer || identifyLogged) return;
-    let attempts = 0;
-    earlyFastConnectTimer = setInterval(() => {
-        if (pluginGeneration !== generation || identifyLogged || ++attempts >= 100) {
-            clearInterval(earlyFastConnectTimer!);
-            earlyFastConnectTimer = null;
-            return;
-        }
-        patchEarlyFastConnectSocket();
-    }, 10);
-    patchEarlyFastConnectSocket();
+    return spoofProperties(data.properties as Record<string, unknown>);
 }
 
 // ── Gateway interception ──
 
-
-/** Wrap the current webSocket.send, re-wrapping when Discord swaps the WebSocket. */
-function wrapWsSend(socket: GatewaySocket, patch: SocketPatch): void {
-    const ws = socket.webSocket;
-    if (!ws || typeof ws.send !== "function") return;
-    if (patch.wrappedWebSocket === ws) return;
-
-    if (patch.wrappedWebSocket && patch.originalWsSend) {
-        patch.wrappedWebSocket.send = patch.originalWsSend;
-    }
-
-    const originalWsSend = ws.send.bind(ws) as (data: unknown) => void;
-    patch.wrappedWebSocket = ws;
-    patch.originalWsSend = originalWsSend;
-    ws.send = function interceptedWsSend(data: unknown): void {
-        const decoded = decodeGatewayPayload(data);
-        if (!wsCallLogged) {
-            wsCallLogged = true;
-            const byteLength = typeof data === "string"
-                ? data.length
-                : ArrayBuffer.isView(data)
-                    ? data.byteLength
-                    : data instanceof ArrayBuffer
-                        ? data.byteLength
-                        : -1;
-            logger.info("ws.send FIRST call — type:", Object.prototype.toString.call(data), "byteLength:", byteLength, "decodable:", decoded != null);
-        }
-
-        if (decoded) {
-            try {
-                const parsed = JSON.parse(decoded.text);
-                if (parsed?.op === 2 && parsed?.d?.properties) {
-                    const plat = PLATFORMS[settings.store.platform as PlatformKey];
-                    if (plat) {
-                        if (plat.os) parsed.d.properties.os = plat.os;
-                        if (plat.browser) parsed.d.properties.browser = plat.browser;
-                        data = decoded.encode(JSON.stringify(parsed));
-                        if (!identifyLogged) {
-                            identifyLogged = true;
-                            logger.info("IDENTIFY patched:", settings.store.platform);
-                        }
-                    }
-                }
-            } catch {
-                if (!wsParseFailureLogged) {
-                    wsParseFailureLogged = true;
-                    logger.info("ws.send payload is not plain JSON");
-                }
-            }
-        }
-
-        return originalWsSend(data);
-    };
-    logger.info("webSocket.send wrapped");
-}
+/** Patch each gateway socket once; Discord keeps one per connection. */
 function patchGatewayStore(store: GatewayConnectionStoreType): void {
     if (realStore) return;
     realStore = store;
@@ -383,14 +102,8 @@ function patchGatewayStore(store: GatewayConnectionStoreType): void {
     store.getSocket = function getSocketPatched(): GatewaySocket | null {
         const socket = originalGetSocket!();
         if (!socket) return null;
-        if (pendingPlatformReconnect) {
-            pendingPlatformReconnect = false;
-            queueMicrotask(reconnectGateway);
-        }
         const existingPatch = patchedSockets.get(socket);
         if (existingPatch) {
-            wrapCompressionHandler(socket, existingPatch);
-            wrapWsSend(socket, existingPatch);
             return socket;
         }
         const originalSend = socket.send.bind(socket) as (...args: unknown[]) => void;
@@ -410,17 +123,10 @@ function patchGatewayStore(store: GatewayConnectionStoreType): void {
             return originalSend(...args);
         };
 
-        // Catch IDENTIFY before Discord compresses it into the binary WebSocket frame.
-        wrapCompressionHandler(socket, patch);
-        // Try wrapping ws.send now (may fail if webSocket doesn't exist yet).
-        wrapWsSend(socket, patch);
-
-        // Wrap handleIdentify: when Discord calls it, socket.webSocket is guaranteed
-        // to exist (confirmed via runtime diagnostic). This is where we permanently
-        // install the ws.send interceptor — right before IDENTIFY is sent.
+        // Discord builds the IDENTIFY payload here and sends it right after, so
+        // mutating the returned object spoofs the connection without touching frames.
         if (originalHandleIdentify) {
             socket.handleIdentify = function patchedHandleIdentify(...args: unknown[]): unknown {
-                wrapCompressionHandler(socket, patch);
                 const patchedArgs = args.some(arg => patchIdentifyObject(arg) || patchIdentifyData(arg));
                 const result = originalHandleIdentify(...args);
                 const patchedResult = patchIdentifyData(result);
@@ -428,7 +134,6 @@ function patchGatewayStore(store: GatewayConnectionStoreType): void {
                     identifyLogged = true;
                     logger.info("IDENTIFY patched via handleIdentify:", settings.store.platform);
                 }
-                wrapWsSend(socket, patch);
                 return result;
             };
         }
@@ -440,11 +145,9 @@ function patchGatewayStore(store: GatewayConnectionStoreType): void {
 
 function reconnectGateway(): void {
     const socket = realStore?.getSocket?.();
-    if (!socket) {
-        pendingPlatformReconnect = true;
-        return;
-    }
-    pendingPlatformReconnect = false;
+    // An explicit platform change can refresh an established session. Before
+    // login, the next natural IDENTIFY will use the setting without a reconnect.
+    if (!socket?.sessionId) return;
     socket.sessionId = null;
     socket.seq = null;
     const generation = pluginGeneration;
@@ -510,7 +213,6 @@ function stopWatchingPlatformSubmenu(): void {
     }
 }
 
-
 // ── Settings ──
 
 const settings = definePluginSettings({
@@ -524,8 +226,6 @@ const settings = definePluginSettings({
         })),
         onChange() {
             identifyLogged = false;
-            wsCallLogged = false;
-            wsParseFailureLogged = false;
             reconnectGateway();
         },
     },
@@ -567,6 +267,29 @@ const statusMenuPatch: GlobalContextMenuPatchCallback = (navId, children) => {
         </Menu.MenuItem>
     );
 };
+// ── Fast connect ──
+
+// Discord's /assets/fast-connect.js sends the first IDENTIFY on window._ws, packed with
+// its own erlpack instance (requireModule returns a fresh object per call), so the page
+// can't change that payload. Keeping window._ws null makes fast-connect.js skip its
+// identify and GatewaySocket open a normal connection whose _doIdentify is patched below.
+function blockFastConnect(): void {
+    const pending = (window as unknown as { _ws?: { ws?: { close(code?: number): void; }; } | null; })._ws;
+    try { pending?.ws?.close(1000); } catch { /* already closed */ }
+    Object.defineProperty(window, "_ws", {
+        configurable: true,
+        get: () => null,
+        set(value: { ws?: { close(code?: number): void; }; } | null) {
+            try { value?.ws?.close(1000); } catch { /* already closed */ }
+        },
+    });
+}
+
+function unblockFastConnect(): void {
+    const descriptor = Object.getOwnPropertyDescriptor(window, "_ws");
+    if (descriptor?.get) delete (window as unknown as { _ws?: unknown; })._ws;
+}
+
 // ── Plugin ──
 
 export default definePlugin({
@@ -575,8 +298,45 @@ export default definePlugin({
     authors: [{ name: "Alex", id: 0n }],
     settings,
 
-    // Run at Init — waitForStore callback fires when webpack loads the store module.
+    // Run at Init — before fast-connect.js, and waitForStore fires when webpack loads the store.
     startAt: StartAt.Init,
+
+    patches: [
+        {
+            // GatewaySocket: both _doIdentify and _doFastConnectIdentify build the payload here.
+            find: "_doIdentify(){",
+            replacement: {
+                match: /let (\i)=this\.handleIdentify\(\);/g,
+                replace: "$&$self.spoofIdentify($1);"
+            }
+        },
+        {
+            // Super properties: eS() feeds IDENTIFY, eN() is the base64 sent as X-Super-Properties
+            // on every REST request. Spoofing only IDENTIFY gave one token two identities.
+            find: "getSuperPropertiesBase64:()=>",
+            replacement: {
+                match: /(function \i\(\i\)\{(\i)=(\i)\((\i)=\{\.\.\.\4,\.\.\.\i\}\)\})function (\i)\(\)\{return \4\}function (\i)\(\)\{return \2\}/,
+                replace: "$1function $5(){return $self.spoofSuperProperties($4)}function $6(){return $self.spoofSuperPropertiesBase64($4,$3)}"
+            }
+        }
+    ],
+
+    spoofIdentify(identity: unknown) {
+        if (patchIdentifyData(identity) && !identifyLogged) {
+            identifyLogged = true;
+            logger.info("IDENTIFY patched via _doIdentify:", settings.store.platform);
+        }
+    },
+
+    spoofSuperProperties(properties: Record<string, unknown>) {
+        const copy = { ...properties };
+        spoofProperties(copy);
+        return copy;
+    },
+
+    spoofSuperPropertiesBase64(properties: Record<string, unknown>, encode: (value: Record<string, unknown>) => string) {
+        return encode(this.spoofSuperProperties(properties));
+    },
 
     start() {
         if ((settings.store.platform as string) === "horizon") {
@@ -584,40 +344,20 @@ export default definePlugin({
         }
         pluginGeneration++;
         const generation = pluginGeneration;
-        initialReconnectAttempted = false;
+        blockFastConnect();
         addGlobalContextMenuPatch(statusMenuPatch);
-        scheduleEarlyFastConnectPatch(generation);
-        wrapErlpack();
         waitForStore("GatewayConnectionStore", (store: GatewayConnectionStoreType) => {
             if (pluginGeneration !== generation) return;
             patchGatewayStore(store);
             store.getSocket();
-            scheduleInitialPlatformReconnect();
         });
     },
 
     stop() {
         pluginGeneration++;
+        unblockFastConnect();
         removeGlobalContextMenuPatch(statusMenuPatch);
         stopWatchingPlatformSubmenu();
-        if (initialReconnectTimer !== null) {
-            clearTimeout(initialReconnectTimer);
-            initialReconnectTimer = null;
-        }
-        if (erlpackModule && originalErlpackPack) {
-            erlpackModule.pack = originalErlpackPack;
-        }
-        erlpackModule = null;
-        if (earlyFastConnectSocket && originalEarlyFastConnectSend) {
-            earlyFastConnectSocket.send = originalEarlyFastConnectSend;
-        }
-        earlyFastConnectSocket = null;
-        originalEarlyFastConnectSend = null;
-        if (earlyFastConnectTimer !== null) {
-            clearInterval(earlyFastConnectTimer);
-            earlyFastConnectTimer = null;
-        }
-        originalErlpackPack = null;
         if (realStore && originalGetSocket) {
             realStore.getSocket = originalGetSocket;
         }
@@ -625,23 +365,12 @@ export default definePlugin({
         originalGetSocket = null;
 
         for (const [socket, patch] of patchedSockets) {
-            if (patch.compressionHandler && patch.compressionMethod && patch.originalCompressionMethod) {
-                patch.compressionHandler[patch.compressionMethod] = patch.originalCompressionMethod;
-            }
-            if (patch.wrappedWebSocket && patch.originalWsSend) {
-                patch.wrappedWebSocket.send = patch.originalWsSend;
-            }
             if (patch.originalHandleIdentify) {
                 socket.handleIdentify = patch.originalHandleIdentify;
             }
             socket.send = patch.originalSend;
         }
         patchedSockets.clear();
-        pendingPlatformReconnect = false;
-        initialReconnectAttempted = false;
         identifyLogged = false;
-        wsCallLogged = false;
-        wsParseFailureLogged = false;
-        compressionDiagnosticLogged = false;
     },
 });
