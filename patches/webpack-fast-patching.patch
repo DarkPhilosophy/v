@@ -1,8 +1,7 @@
 diff --git a/src/webpack/patchWebpack.ts b/src/webpack/patchWebpack.ts
-index b6a2c4c..11d2d2f 100644
 --- a/src/webpack/patchWebpack.ts
 +++ b/src/webpack/patchWebpack.ts
-@@ -483,7 +483,147 @@ function runFactoryWithWrap(patchedFactory: PatchedModuleFactory, moduleId: PropertyKey, thisArg: unknown, argArray: Parameters<MaybePatchedModuleFactory>) {
+@@ -483,7 +483,148 @@
   * @param originalFactory The original module factory
   * @returns The patched module factory
   */
@@ -51,8 +50,8 @@ index b6a2c4c..11d2d2f 100644
 +    return stringFindPrefilter !== null && stringFindPrefilter.test(code);
 +}
 +
- function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory): PatchedModuleFactory {
-+    if (IS_REPORTER) return patchFactorySlow(moduleId, originalFactory);
+ function patchFactory(moduleId: PropertyKey, originalFactory: AnyModuleFactory, eager = false): MaybePatchedModuleFactory {
++    if (IS_REPORTER) return patchFactorySlow(moduleId, originalFactory, eager);
 +
 +    const originalFactoryCode = String(originalFactory);
 +    const anyStringFind = mayMatchStringFind(originalFactoryCode);
@@ -132,21 +131,22 @@ index b6a2c4c..11d2d2f 100644
 +            if (index !== -1) patches.splice(index, 1);
 +        }
 +
-+        patchedFactory[SYM_ORIGINAL_FACTORY] = originalFactory;
++        if (eager || patchedFactory !== originalFactory) {
++            patchedFactory[SYM_ORIGINAL_FACTORY] = originalFactory;
++        }
 +        if (IS_DEV && patchedFactory !== originalFactory) {
 +            originalFactory[SYM_PATCHED_SOURCE] = patchedSource;
 +            originalFactory[SYM_PATCHED_BY] = patchedBy;
 +        }
-+        return patchedFactory as PatchedModuleFactory;
++        return patchedFactory;
 +    } catch {
 +        // A replacement threw or the combined result does not compile: let the upstream algorithm
 +        // find, report and revert the culprit, one replacement at a time.
-+        return patchFactorySlow(moduleId, originalFactory);
++        return patchFactorySlow(moduleId, originalFactory, eager);
 +    }
 +}
 +
-+
-+function patchFactorySlow(moduleId: PropertyKey, originalFactory: AnyModuleFactory): PatchedModuleFactory {
-     const originalFactoryCode = String(originalFactory);
-     let patchedCode = wrapFactorySource(originalFactoryCode);
-     let patchedSource = patchedCode;
++function patchFactorySlow(moduleId: PropertyKey, originalFactory: AnyModuleFactory, eager = false): MaybePatchedModuleFactory {
+     const buildNumber = patches.length ? getBuildNumber() : -1;
+     const shouldCheckBuildNumber = buildNumber !== -1;
+ 
